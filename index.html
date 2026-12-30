@@ -6,8 +6,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'" />
   <link rel="icon" href="data:," />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="IM948 惯导传感器数据采集、实时可视化与 CSV、JSON 保存工作台" />
-  <title>move · IM948 数据采集与可视化工作台</title>
+  <meta name="description" content="IM948 惯导与串口肌电同步采集、实时波形与 CSV、JSON 导出" />
+  <title>move · IM948 与肌电数据采集工作台</title>
   <style>
     :root { --bg:#f4f7fb; --panel:#fff; --line:#e4eaf2; --text:#162033; --muted:#526170; --primary:#2563eb; --primary-soft:#eff6ff; --green:#16a34a; --red:#dc2626; --shadow:0 10px 30px rgba(15,23,42,.06); }
     * { box-sizing:border-box; }
@@ -29,7 +29,29 @@
     .connection-badge.online { color:var(--green); }
     .connection-badge.online span:first-child { background:#22c55e; box-shadow:0 0 0 5px #dcfce7; }
     .panel { container-type:inline-size; margin:16px 0; padding:20px; border:1px solid var(--line); border-radius:16px; background:var(--panel); box-shadow:var(--shadow); }
-    .toolbar { display:flex; flex-wrap:wrap; gap:9px; margin:14px 0; }
+    .toolbar, .imu-actions { display:flex; align-items:center; flex-wrap:wrap; gap:9px; }
+    .toolbar { margin-bottom:14px; }
+    .imu-actions { margin-left:auto; }
+    .badge-list { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+    .badge-list .connection-badge { padding:7px 12px; font-size:13px; }
+    .badge-list .connection-badge span:first-child { width:8px; height:8px; }
+    .toolbar>button { display:flex; align-items:center; justify-content:center; gap:7px; min-height:44px; white-space:nowrap; }
+    .toolbar>button svg { width:19px; height:19px; }
+    #emgConnectBtn { background:#087e76; border-color:#087e76; color:white; }
+    #emgConnectBtn.connected { color:#0f766e; border-color:#99d9d2; background:#f0fdfa; }
+    .toolbar>button:enabled:hover { filter:brightness(.94); }
+    @container (width < 880px) {
+      .toolbar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .imu-actions { grid-column:1/-1; margin:0; }
+      .imu-actions button { flex:auto; padding:8px; font-size:14px; }
+    }
+    @container (width < 470px) {
+      .toolbar>button { padding:8px 4px; font-size:14px; gap:4px; }
+      .imu-actions { display:grid; grid-template-columns:1fr 1fr; }
+      .imu-actions button { font-size:13px; }
+    }
+    @container (width < 340px) { .toolbar>button svg { display:none; } }
+    @media (max-width:680px) { .badge-list { justify-content:flex-start; } }
     button, select { border:1px solid #cbd5e1; border-radius:9px; background:#fff; color:var(--text); font:inherit; padding:9px 13px; }
     button { cursor:pointer; font-weight:700; }
     button.primary { border-color:var(--primary); background:var(--primary); color:#fff; }
@@ -37,6 +59,32 @@
     button.danger { border-color:#fecaca; color:var(--red); background:#fff; }
     button:disabled { cursor:not-allowed; opacity:.45; }
     .status-line { border-radius:10px; background:#f8fafc; color:var(--muted); padding:10px 12px; font-size:14px; }
+    .emg-strip { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; margin-top:8px; padding:6px 12px; border-radius:10px; background:#f0f9f8; color:#385d5b; font-size:13px; }
+    .emg-strip strong, .emg-strip a, .emg-strip button, .emg-live a { color:#0f766e; font-weight:700; text-decoration:none; }
+    .emg-strip button { padding:6px 0; border:0; background:none; }
+    @container (width < 510px) {
+      .emg-strip { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; }
+      #emgSettingsBtn { grid-area:1 / 2; }
+      #emgQuickStatus { grid-column:1/-1; line-height:1.6; }
+    }
+    .emg-strip a:hover, .emg-strip button:hover, .emg-live a:hover { text-decoration:underline; }
+    #emgQuickStatus { flex:1 1 230px; overflow-wrap:anywhere; }
+    #emgNow { font-variant-numeric:tabular-nums; }
+    .emg-live { padding:12px 14px; margin-bottom:10px; border:1px solid #cce6e3; border-radius:10px; background:#fbfefd; font-size:13px; scroll-margin-top:12px; }
+    .emg-live-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; }
+    .emg-live-head h3 { margin:0; padding-left:9px; border-left:4px solid #0d9488; font-size:14px; }
+    .emg-live-head span { color:var(--muted); margin-right:auto; font-variant-numeric:tabular-nums; }
+    .emg-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr)); gap:7px; margin:12px 0 5px; }
+    .emg-fields button { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; padding:7px 10px; gap:4px 8px; font-size:12px; color:var(--muted); border-color:var(--line); overflow-wrap:anywhere; }
+    .emg-fields button[aria-pressed=true] { border-color:#0d9488; background:#e6f8f5; color:#0f766e; }
+    .emg-fields b { font-size:16px; color:var(--text); font-variant-numeric:tabular-nums; }
+    #emgWave { height:170px; }
+    .table-switch { display:flex; gap:6px; margin-top:12px; }
+    .table-switch button { padding:6px 12px; font-size:13px; }
+    .table-switch [aria-pressed=true] { color:var(--primary); background:var(--primary-soft); border-color:#93c5fd; }
+    #emgTableBtn[aria-pressed=true] { color:#0f766e; background:#f0fdfa; border-color:#99d9d2; }
+    #emgPanel, #devicePanel { scroll-margin-top:14px; }
+    [hidden] { display:none !important; }
     .section-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:15px; }
     .section-note, .packet-count { color:var(--muted); font-size:13px; }
     .subscription-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:9px; }
@@ -212,7 +260,7 @@
   <a class="skip-link" href="#live-dashboard">跳到实时数据</a>
   <header class="hero">
     <div>
-      <div class="eyebrow">IM948 Sensor Console</div>
+      <div class="eyebrow">IM948 · sEMG</div>
       <h1>
         <!-- Project wordmark from move.svg, with the artboard fitted to the header. -->
         <svg class="move-wordmark" viewBox="166 183 1839 412" role="img" aria-label="move">
@@ -223,17 +271,37 @@
           <path d=" M1802 228.4 C1651.5 228.4 1568.1 336 1568.1 435.5 C1568.1 517.6 1630.1 589 1764.5 589 C1862.8 589 1947.7 545.8 1983.3 464 H1835.8 C1815.3 484.5 1789.3 491.2 1766.8 491.2 C1726.05 491.2 1696.8 472.95 1692.5 439 H1992.65 C1999 413.2 1998.4 398.15 1998.4 395.5 C1998.4 287.2 1914.1 228.4 1802 228.4 Z M1799 318.4 C1862.4 318.4 1868.7 362.65 1869.4 367.75 H1708.8 C1725.65 339.65 1760.2 318.4 1799 318.4 Z"/> 
         </g>
         </svg>
-        <span>动作与惯导数据中心</span>
+        <span>动作与肌电数据中心</span>
       </h1>
       <p>通过蓝牙连接 IM948，通过串口连接肌电设备。采集数据仅保存在当前页面，请在关闭前导出 CSV 或 JSON。</p>
     </div>
-    <div class="connection-badge" id="connectionBadge"><span></span><span id="badgeText">未连接</span></div>
+    <div class="badge-list">
+      <div class="connection-badge" id="connectionBadge"><span></span><span id="badgeText">IMU 未连接</span></div>
+      <div class="connection-badge" id="emgBadge"><span></span><span id="emgBadgeText">肌电未连接</span></div>
+    </div>
   </header>
-  <section class="panel">
+  <section class="panel" id="devicePanel" aria-label="设备连接">
     <div class="toolbar">
-      <button class="primary" id="connectBtn">连接 IM948</button><button id="applyBtn" disabled>应用订阅配置</button><button id="zeroBtn" disabled>位置清零</button><button id="allBtn" disabled>全选数据</button><button id="noneBtn" disabled>清空选择</button>
+      <button class="primary" id="connectBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 6 13 12-6 4V2l6 4L5 18"/></svg>
+        连接 IM948
+      </button>
+      <button id="emgConnectBtn" type="button" aria-describedby="emgQuickStatus">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-9 5 18 3-12 2 3h3"/></svg>
+        <span id="emgConnectText">连接肌电 COM</span>
+      </button>
+      <div class="imu-actions" role="group" aria-label="IM948 控制">
+        <button id="applyBtn" disabled>应用订阅配置</button><button id="zeroBtn" disabled>位置清零</button><button id="allBtn" disabled>全选数据</button><button id="noneBtn" disabled>清空选择</button>
+      </div>
     </div>
     <div class="status-line" id="status" aria-live="polite">准备连接。请使用 Chrome 或 Edge 打开本页面。</div>
+    <div class="emg-strip" id="emgStrip">
+      <strong>肌电串口</strong>
+      <span id="emgQuickStatus" role="status"></span>
+      <strong id="emgNow" hidden></strong>
+      <a id="emgWaveLink" href="#emgLive" hidden>查看波形 ↓</a>
+      <button type="button" id="emgSettingsBtn" aria-controls="emgPanel">串口设置</button>
+    </div>
   </section>
   <section class="panel">
     <div class="section-head"><div><h2>数据采集与储存</h2><div class="section-note">开始采集后，网页会把收到的每一帧保存在内存中。</div></div><div class="record-state" id="recordState"><i></i><span id="recordText">未采集</span></div></div>
@@ -369,19 +437,30 @@
         <div class="emg-foot">
           <span id="emgHint" role="status">可先设置通道。肌电信号需另接采集设备，左右侧请分开设置。</span>
           <button id="emgConfigBtn" type="button">保存通道配置</button>
-          <button id="emgCsvBtn" type="button" disabled>保存肌电 CSV</button>
         </div>
       </details>
       <span class="metadata-hint" id="trainingMetaHint">开始采集时锁定本组训练信息和通道配置。图示仅供定位，实际贴位需手动填写。IM948 不采集肌电信号。</span>
     </div>
-    <div class="recording-row"><div class="record-name"><label for="sessionName">保存名称</label><input id="sessionName" type="text" value="im948-session" maxlength="80" aria-describedby="sessionNameHint"><span id="sessionNameHint" class="visually-hidden">文件名会自动附加时间戳</span></div><button class="success" id="startBtn" disabled>开始采集</button><button class="danger" id="stopBtn" disabled>停止采集</button><button id="csvBtn" disabled>保存 CSV</button><button id="jsonBtn" disabled>保存 JSON</button><button id="clearRecordsBtn" disabled>清空采集</button><span class="packet-count" id="recordCount">0 条记录</span></div>
+    <div class="recording-row">
+      <div class="record-name"><label for="sessionName">保存名称</label><input id="sessionName" type="text" value="im948-session" maxlength="80" aria-describedby="sessionNameHint"><span id="sessionNameHint" class="visually-hidden">文件名会自动附加时间戳</span></div>
+      <button class="success" id="startBtn" disabled>开始采集</button><button class="danger" id="stopBtn" disabled>停止采集</button>
+      <button id="csvBtn" disabled>保存 IMU CSV</button>
+      <button id="emgCsvBtn" type="button" disabled>保存肌电 CSV</button>
+      <button id="jsonBtn" disabled>保存 JSON</button><button id="clearRecordsBtn" disabled>清空采集</button>
+      <span class="packet-count" id="recordCount">0 条记录</span>
+    </div>
     <div class="time-sync">
       <strong>统一时间轴</strong>
       <span id="syncSummary" aria-live="polite">从 0 ms 开始，按 IMU 每帧匹配最近的肌电样本。软件估算时间，超出容差留空。</span>
       <label>匹配容差 ±<input id="syncTolerance" type="number" value="5" min="0" max="1000" step="any">ms</label>
       <button type="button" id="alignedCsvBtn" disabled>保存对齐 CSV</button>
     </div>
-    <div class="table-wrap" tabindex="0" role="region" aria-label="IM948 采集数据表"><table><caption class="visually-hidden">IM948 最近采集数据</caption><thead id="recordHead"></thead><tbody id="recordBody"><tr><td>开始采集后，这里会显示最近的数据。</td></tr></tbody></table></div>
+    <div class="table-switch" id="tableSwitch" role="group" aria-label="查看最近采集数据" hidden>
+      <button id="imuTableBtn" aria-pressed="true" aria-controls="imuTable">IMU 记录</button>
+      <button id="emgTableBtn" aria-pressed="false" aria-controls="emgTable">肌电记录</button>
+    </div>
+    <div class="table-wrap" id="imuTable" tabindex="0" role="region" aria-label="IM948 采集数据表"><table><caption class="visually-hidden">IM948 最近采集数据</caption><thead id="recordHead"></thead><tbody id="recordBody"><tr><td>开始采集后，这里会显示最近的数据。</td></tr></tbody></table></div>
+    <div class="table-wrap" id="emgTable" tabindex="0" role="region" aria-label="肌电采集数据表" hidden><table><caption class="visually-hidden">肌电最近采集数据</caption><thead id="emgRecordHead"></thead><tbody id="emgRecordBody"></tbody></table></div>
   </section>
   <section class="panel">
     <div class="section-head"><div><h2>数据订阅</h2><div class="section-note">全量订阅对应 0x0FFF，数据量较大时可按项目需要取消不使用的项目。</div></div><span class="packet-count" id="maskText">Mask 0x0000</span></div>
@@ -391,10 +470,22 @@
     <div class="section-head">
       <h2>实时数据看板</h2>
       <div class="metric-meta packet-count">
-        <span id="packetText">已接收 0 帧</span>
+        <span id="packetText">IMU 已接收 0 帧</span>
         <span id="card-deviceTimestamp">设备时间戳 <strong id="metric-deviceTimestamp">--</strong> ms</span>
       </div>
     </div>
+    <article class="emg-live" id="emgLive" aria-label="表面肌电实时数据">
+      <div class="emg-live-head">
+        <h3>表面肌电 · sEMG</h3>
+        <span id="emgLiveInfo">等待肌电连接</span>
+        <a href="#devicePanel">设备连接 ↑</a>
+      </div>
+      <div id="emgTrace" hidden>
+        <div class="emg-fields" id="emgFields" role="group" aria-label="选择肌电波形"></div>
+        <canvas id="emgWave" role="img" aria-label="肌电波形"></canvas>
+        <div class="section-note" id="emgWaveNote"></div>
+      </div>
+    </article>
     <div class="metric-grid" id="metricGrid"></div>
   </section>
   <section class="panel" id="threeDView">
@@ -467,7 +558,7 @@ function hex(bytes){return [...bytes].map(v=>v.toString(16).padStart(2,'0')).joi
 function formatActivity(value){if(value==null)return'--';const names=[];if(value&1)names.push('走路');if(value&2)names.push('跑步');if(value&4)names.push('骑车');if(value&8)names.push('开车');return names.length?names.join('、'):'静止/其他';}
 function formatValue(key,value){if(value==null||Number.isNaN(value))return'--';if(key==='activity')return formatActivity(value);if(key==='gpio1')return'0x'+Number(value).toString(16).padStart(2,'0').toUpperCase();if(key==='deviceTimestamp'||key==='steps')return String(Math.round(value));return Number(value).toFixed(4);}
 function setStatus(text){$('status').textContent=text;}
-function setConnected(connected,name=''){const badge=$('connectionBadge');badge.classList.toggle('online',connected);$('badgeText').textContent=connected?'已连接 · '+(name||'IM948'):'未连接';$('applyBtn').disabled=!connected;$('zeroBtn').disabled=!connected;$('allBtn').disabled=!connected;$('noneBtn').disabled=!connected;$('chartSelect').disabled=!connected;updateStartButton();}
+function setConnected(connected,name=''){const badge=$('connectionBadge');badge.classList.toggle('online',connected);$('badgeText').textContent=connected?'已连接 · '+(name||'IM948'):'IMU 未连接';$('applyBtn').disabled=!connected;$('zeroBtn').disabled=!connected;$('allBtn').disabled=!connected;$('noneBtn').disabled=!connected;$('chartSelect').disabled=!connected;updateStartButton();}
 function renderSubscriptions(){$('subscriptionGrid').innerHTML=subscriptions.map(item=>'<label class="subscription-item"><input type="checkbox" class="subscription" data-bit="'+item.bit+'" checked><span><strong>'+item.label+'</strong><small>'+item.detail+'</small></span></label>').join('');document.querySelectorAll('.subscription').forEach(el=>el.addEventListener('change',updateMaskText));updateMaskText();}
 function getMask(){let mask=0;document.querySelectorAll('.subscription:checked').forEach(el=>mask|=1<<Number(el.dataset.bit));return mask;}
 function updateMaskText(){$('maskText').textContent='Mask 0x'+getMask().toString(16).padStart(4,'0').toUpperCase();}
@@ -814,6 +905,7 @@ function initEmg(){
   showEmgChannels();
 }
 function beginEmgSession(){
+  recordView='imu';
   startTimebase();
   const plan=emgPlan();
   const configured=plan.normalization_method||plan.channels.some(ch=>ch.muscle||ch.electrode_note||ch.measurement_side);
@@ -829,15 +921,153 @@ function beginEmgSession(){
 function buildEmgCsv(){
   return '\ufeffsession_id,'+emgSession.columns.join(',')+'\r\n'+emgSession.samples.map(row=>timebase.session_id+','+row.join(',')).join('\r\n');
 }
+function emgLabels(source){
+  if(source.serial?.format==='cheez')return ['原始值','滤波','包络','佩戴检测'];
+  return source.fields||source.channels?.map(ch=>ch.id)||emgRows.slice(0,source.channelCount).map(ch=>ch.id);
+}
+function emgUnitText(unit){
+  return unit==='raw'?'原始值':unit==='uV'?'µV':unit;
+}
+function emgNumber(value){
+  return value==null?'—':String(Number(value.toPrecision(6)));
+}
+// Keep the extrema of each millisecond for drawing only. Recording keeps every sample.
+const waveWindowMs=2000;
+function addWaveSample(source,tick,values){
+  const ms=Math.floor(tick),wave=source.wave;
+  if(ms<wave.end)wave.bins.fill(null);
+  wave.end=ms;
+  const slot=ms%waveWindowMs;
+  let bin=wave.bins[slot];
+  if(bin?.ms!==ms){
+    wave.bins[slot]={ms,low:values.slice(),high:values.slice()};
+    return;
+  }
+  for(let i=0;i<values.length;i++){
+    const v=values[i];
+    if(v==null)continue;
+    if(bin.low[i]==null||v<bin.low[i])bin.low[i]=v;
+    if(bin.high[i]==null||v>bin.high[i])bin.high[i]=v;
+  }
+}
+function drawEmgWave(){
+  const source=emgSource;
+  if(!source?.last)return;
+  const canvas=$('emgWave'),width=canvas.clientWidth,height=canvas.clientHeight;
+  if(!width||!height)return;
+  const {bins,index,end}=source.wave,start=end-waveWindowMs+1;
+  const ratio=window.devicePixelRatio||1;
+  const w=Math.round(width*ratio),h=Math.round(height*ratio);
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  const ctx=canvas.getContext('2d');
+  ctx.setTransform(ratio,0,0,ratio,0,0);
+  ctx.clearRect(0,0,width,height);
+  let min=Infinity,max=-Infinity;
+  for(const bin of bins){
+    if(!bin||bin.ms<start||bin.low[index]==null)continue;
+    min=Math.min(min,bin.low[index]);max=Math.max(max,bin.high[index]);
+  }
+  ctx.font='12px "Segoe UI",sans-serif';ctx.fillStyle='#526170';
+  if(min===Infinity){ctx.fillText('此通道暂无有效数值',10,height/2);return;}
+  const pad=(max-min)*.09||Math.abs(max)*.05||1;
+  min-=pad;max+=pad;
+  const left=62,right=width-18,top=14,bottom=height-26;
+  const x=t=>right-(end-t)*(right-left)/waveWindowMs;
+  const y=v=>top+(max-v)/(max-min)*(bottom-top);
+  ctx.lineWidth=1;ctx.strokeStyle='#deebe9';ctx.beginPath();
+  for(let i=0;i<=4;i++){
+    const px=left+(right-left)*i/4,py=top+(bottom-top)*i/4;
+    ctx.moveTo(left,py);ctx.lineTo(right,py);
+    ctx.moveTo(px,top);ctx.lineTo(px,bottom);
+    if(i%2===0||width>400){
+      ctx.textAlign='right';ctx.fillText(Number((max-(max-min)*i/4).toPrecision(4)),left-7,py+4,left-9);
+      ctx.textAlign='center';ctx.fillText((i/2-2)+' s',px,height-6);
+    }
+  }
+  ctx.stroke();
+  ctx.beginPath();ctx.strokeStyle='#087e76';ctx.lineWidth=1.5;ctx.lineJoin='round';
+  let previous=-Infinity;
+  for(let ms=start;ms<=end;ms++){
+    const bin=bins[ms%waveWindowMs];
+    if(bin?.ms!==ms||bin.low[index]==null)continue;
+    const px=x(ms),py=y(bin.low[index]);
+    if(ms-previous>Math.max(2,1500/source.rate))ctx.moveTo(px,py);
+    else ctx.lineTo(px,py);
+    ctx.lineTo(px,y(bin.high[index]));
+    previous=ms;
+  }
+  ctx.stroke();
+  const last=source.last[index];
+  if(last!=null){
+    ctx.fillStyle='#087e76';ctx.beginPath();ctx.arc(right,y(last),3,0,2*Math.PI);ctx.fill();
+  }
+}
+function initEmgTrace(source){
+  source.wave={bins:new Array(waveWindowMs),end:-Infinity,index:0};
+  source.labels=emgLabels(source);
+  const fields=$('emgFields');
+  fields.replaceChildren();
+  source.outputs=source.labels.map((label,index)=>{
+    const button=document.createElement('button'),value=document.createElement('b');
+    button.type='button';button.append(label,value);fields.append(button);
+    button.setAttribute('aria-pressed',String(index===0));
+    button.addEventListener('click',()=>{
+      fields.children[source.wave.index].setAttribute('aria-pressed','false');
+      source.wave.index=index;
+      button.setAttribute('aria-pressed','true');
+      refreshEmg();
+    });
+    return value;
+  });
+  source.checkSignal=setInterval(()=>{
+    if(source.last&&!source.stale&&performance.now()-source.lastRx>Math.max(2000,3000/source.rate)){
+      source.stale=true;refreshEmg();
+    }
+  },500);
+}
+function updateEmgLive(){
+  const source=emgSource,hasData=!!source?.last;
+  $('emgBadge').classList.toggle('online',hasData&&!source.stale);
+  $('emgBadgeText').textContent=source?.stale?'肌电信号中断':hasData?'肌电已连接':
+    serialLink?.reader||source?'肌电等待数据':'肌电未连接';
+  $('emgTrace').hidden=$('emgWaveLink').hidden=$('emgNow').hidden=!hasData;
+  if(!source){
+    $('emgFields').replaceChildren();$('emgNow').textContent='';
+    $('emgLiveInfo').textContent=serialLink?.reader?'等待串口数据':'等待肌电连接';
+    return;
+  }
+  const rate=(source.serial?.estimated?'约 ':'')+source.rate+' Hz';
+  const config=source.channelCount+' 路 · '+rate;
+  const unit=emgUnitText(source.unit),index=source.wave.index;
+  const field=source.labels[index],warning=source.stale?'信号中断，显示最后读数 · ':'';
+  const checkFormat=source.serial?.format==='auto'&&source.channelCount===4?
+    ' · 若四列来自同一测点，请断开后改选单路四列格式':'';
+  const summary=warning+config+(serialLink?.invalid?' · 无效 '+serialLink.invalid+' 行':'')+checkFormat;
+  if($('emgQuickStatus').textContent!==summary)$('emgQuickStatus').textContent=summary;
+  $('emgLiveInfo').textContent=warning+config+' · '+unit+' · 已接收 '+source.total+' 帧';
+  if(!hasData)return;
+  const suffix=source.unit==='raw'?'':' '+unit;
+  $('emgNow').textContent=field+'  '+emgNumber(source.last[index])+suffix;
+  source.outputs.forEach((output,i)=>{output.textContent=emgNumber(source.last[i]);});
+  const note=field+' · '+unit+' · 最近 2 秒'+(source.labels.length>1?' · 点击上方读数切换波形':'');
+  if($('emgWaveNote').textContent!==note){
+    $('emgWaveNote').textContent=note;
+    $('emgWave').setAttribute('aria-label',note);
+  }
+  drawEmgWave();
+}
 function refreshEmg(){
   emgFrame=0;
-  $('emgState').textContent=emgSource?emgSource.name+' · '+(emgSource.serial?.estimated?'约 ':'')+emgSource.rate+' Hz'+(emgSource.last?'':' · 等待信号'):'未接入';
-  $('emgState').classList.toggle('online',!!emgSource);
+  const signalState=emgSource?.stale?' · 信号中断':emgSource?.last?'':' · 等待信号';
+  $('emgState').textContent=emgSource?emgSource.name+' · '+(emgSource.serial?.estimated?'约 ':'')+emgSource.rate+' Hz'+signalState:'未接入';
+  $('emgState').classList.toggle('online',!!emgSource?.last&&!emgSource.stale);
   emgRows.forEach(({signal},i)=>{
     const value=emgSource?.last?.[i];
     signal.textContent=value==null?'—':value.toFixed(2);
   });
+  updateEmgLive();
   updateEmgSummary();
+  if(recording&&emgSession?.samples.length)queueRecordTable();
 }
 function updateStartButton(){
   $('startBtn').disabled=recording||(!!serialLink&&!emgSource)||!($('connectionBadge').classList.contains('online')||emgSource);
@@ -850,8 +1080,9 @@ window.moveEmg=Object.freeze({
     if(typeof name!=='string'||!name.trim()||!Number.isFinite(sampleRateHz)||sampleRateHz<=0)
       throw new Error('请提供肌电设备名称和采样率');
     if(channelCount!==Number($('emgCount').value))throw new Error('请将通道数设为设备输出的路数');
-    const source={name:name.trim(),rate:sampleRateHz,last:null,time:-Infinity,mode,unit,fields,serial};
+    const source={name:name.trim(),rate:sampleRateHz,last:null,time:-Infinity,mode,unit,fields,serial,channelCount,total:0};
     emgSource=source;
+    initEmgTrace(source);
     updateSerialControls();
     showEmgChannels();refreshEmg();updateStartButton();
     return {
@@ -863,6 +1094,10 @@ window.moveEmg=Object.freeze({
         const values=Array.from(readings);
         if(!values.every(v=>v===null||Number.isFinite(v)))return false;
         source.time=timestampMs;source.last=values;
+        source.lastRx=performance.now();source.stale=false;
+        const position=sampleIndex??source.total;
+        source.total++;
+        addWaveSample(source,mode==='sample_index'?position*1000/sampleRateHz:timestampMs,values);
         if(recording){
           const seq=sampleIndex??emgSession.samples.length;
           const tick=mode==='sample_index'?seq*1000/sampleRateHz:timestampMs;
@@ -875,6 +1110,8 @@ window.moveEmg=Object.freeze({
       },
       disconnect(){
         if(emgSource!==source)return;
+        clearInterval(source.checkSignal);
+        if(emgFrame)cancelAnimationFrame(emgFrame);
         emgSource=null;
         updateSerialControls();
         if(recording&&!$('connectionBadge').classList.contains('online'))stopRecording();
@@ -993,10 +1230,25 @@ function buildAlignedCsv(){
 
 // Read-only Web Serial. A port read may split a line or carry several samples.
 let serialLink=null;
+function serialHint(text){
+  $('serialInfo').textContent=text;
+  $('emgQuickStatus').textContent=text;
+}
+function showSerialConfig(){
+  if(serialLink||emgSource)return;
+  const rate=$('emgRate').value;
+  $('emgQuickStatus').textContent=!navigator.serial?'当前浏览器不支持串口，请用桌面 Chrome 或 Edge 打开。':
+    '波特率 '+($('emgBaud').value||'未设置')+' · '+$('emgFormat').selectedOptions[0].textContent+' · '+(rate?rate+' Hz':'自动估算采样率');
+}
 function updateSerialControls(){
   const busy=!!serialLink||!!emgSource,cheez=$('emgFormat').value==='cheez';
   for(const id of ['emgFormat','emgBaud','emgRate','openEmgPort'])$(id).disabled=busy;
   $('closeEmgPort').disabled=!serialLink?.reader||serialLink.closing;
+  const opened=!!serialLink?.reader;
+  $('emgConnectBtn').disabled=recording||!navigator.serial||(busy&&!opened)||!!serialLink?.closing;
+  $('emgConnectBtn').classList.toggle('connected',opened);
+  $('emgConnectText').textContent=opened?'断开肌电 COM':serialLink?'正在连接…':emgSource?'肌电已接入':'连接肌电 COM';
+  showSerialConfig();
   if(cheez&&!busy){$('emgCount').value='1';$('emgUnit').value='raw';}
   $('emgCount').disabled=$('emgUnit').disabled=busy||cheez;
   const unit=emgSource?.unit||$('emgUnit').value;
@@ -1025,7 +1277,7 @@ function serialChunk(link,text,received){
   link.tail=lines.pop();
   if(link.tail.length>1024){
     link.tail='';link.skip=true;link.invalid++;
-    $('serialInfo').textContent='未检测到文本换行，请核对波特率，并确认固件输出 ASCII 数值。';
+    serialHint('未检测到文本换行，请核对波特率，并确认固件输出 ASCII 数值。');
   }
   for(const line of lines){
     if(link.skip){link.skip=false;continue;}
@@ -1059,30 +1311,32 @@ function serialChunk(link,text,received){
   if(received-link.lastUpdate>250&&link.preview){
     link.lastUpdate=received;
     const state=link.adapter?'已识别 '+link.count+' 路':link.valid?'正在核对列数和采样率':'未识别数值，请检查波特率、通道数和串口格式';
+    if(!link.adapter)$('emgQuickStatus').textContent=state;
     const warn=link.format==='auto'&&link.count===4?' · 若四列是原始、滤波、包络和佩戴，请断开后改选单路四列格式。':'';
     $('serialInfo').textContent=state+' · 无效 '+link.invalid+' 行 · 串口原文 '+link.preview+warn;
   }
 }
 async function openEmgPort(){
-  const info=$('serialInfo');
-  if(!navigator.serial)return void(info.textContent='当前浏览器不支持串口，请在桌面 Chrome 或 Edge 打开本页。');
+  if(!navigator.serial)return serialHint('当前浏览器不支持串口，请在桌面 Chrome 或 Edge 打开本页。');
   if(recording||serialLink||emgSource)return;
   const baud=Number($('emgBaud').value),rate=Number($('emgRate').value);
   if(!baud||!$('emgBaud').checkValidity()||!$('emgRate').checkValidity()){
-    info.textContent='请检查波特率和采样率，采样率留空可自动估算。';return;
+    serialHint('请检查波特率和采样率，采样率留空可自动估算。');return;
   }
   const format=$('emgFormat').value;
   const link={format,rate,baud,count:format==='auto'?0:Number($('emgCount').value),
     estimated:!rate,seq:0,tail:'',valid:0,invalid:0,lastUpdate:0,closing:false};
   serialLink=link;updateSerialControls();
-  let message='串口已断开。已采集的样本保留在本组数据中。';
+  serialHint('请选择肌电设备对应的 COM 口。');
+  let message='肌电串口已断开。';
   try{
     const port=await navigator.serial.requestPort();
     await port.open({baudRate:baud,dataBits:8,stopBits:1,parity:'none',flowControl:'none',bufferSize:65536});
     link.port=port;
     link.reader=port.readable.getReader();
     $('emgState').textContent='串口已打开 · 等待数据';
-    info.textContent='等待 STM32 输出。'+(!rate?'收到数据后将用约 2 秒估算采样率。':'');
+    serialHint('串口已打开，等待 STM32 输出。'+(!rate?'收到数据后将用约 2 秒估算采样率。':''));
+    updateEmgLive();
     updateSerialControls();
     const decoder=new TextDecoder();
     while(!link.closing){
@@ -1100,8 +1354,14 @@ async function openEmgPort(){
     serialLink=null;
     link.adapter?.disconnect();
     if(!emgSource)$('emgState').textContent='未接入';
-    updateSerialControls();info.textContent=message;
+    updateSerialControls();updateEmgLive();serialHint(message);
   }
+}
+async function closeEmgPort(){
+  const link=serialLink;
+  if(!link?.reader||link.closing||recording)return;
+  link.closing=true;updateSerialControls();
+  await link.reader.cancel().catch(()=>{});
 }
 function initSerialControls(){
   if(!navigator.serial)$('serialInfo').textContent='此浏览器不支持串口，请用桌面 Chrome 或 Edge 打开同一网址。';
@@ -1112,13 +1372,17 @@ function initSerialControls(){
       '请按固件选择格式。自动模式把每个数值列视为一路，不会推断时间列或物理单位。';
   });
   $('emgUnit').addEventListener('change',updateSerialControls);
-  $('openEmgPort').addEventListener('click',openEmgPort);
-  $('closeEmgPort').addEventListener('click',async()=>{
-    const link=serialLink;
-    if(!link?.reader)return;
-    link.closing=true;updateSerialControls();
-    await link.reader.cancel().catch(()=>{});
+  for(const id of ['emgRate','emgBaud'])$(id).addEventListener('input',showSerialConfig);
+  $('emgSettingsBtn').addEventListener('click',()=>{
+    $('emgPanel').open=true;
+    $('emgPanel').querySelector('summary').focus({preventScroll:true});
+    $('emgPanel').scrollIntoView({block:'start'});
   });
+  $('emgConnectBtn').addEventListener('click',()=>serialLink?closeEmgPort():openEmgPort());
+  $('openEmgPort').addEventListener('click',openEmgPort);
+  $('closeEmgPort').addEventListener('click',closeEmgPort);
+  $('imuTableBtn').addEventListener('click',()=>{recordView='imu';updateRecordTable();});
+  $('emgTableBtn').addEventListener('click',()=>{recordView='emg';updateRecordTable();});
   $('syncTolerance').addEventListener('input',updateSyncSummary);
   $('alignedCsvBtn').addEventListener('click',()=>{
     const csv=buildAlignedCsv();
@@ -1151,6 +1415,7 @@ function syncMuscleField(event){
 }
 function lockTrainingInfo(locked){
   $('emgSettings').disabled=locked;
+  updateSerialControls();
   for(const id of ['trainingAction','targetMuscle','customMuscle','musclePart','electrodeNote'])$(id).disabled=locked;
   $('measurementSide').disabled=locked||Boolean(customSide());
 }
@@ -1169,8 +1434,47 @@ function formatRecordValue(key,value){
   if(key==='recorded_at'||key==='device_time_ms')return String(value);
   return formatValue(key,value);
 }
+let recordView='imu',tableTimer=0;
+function queueRecordTable(){
+  if(!tableTimer)tableTimer=setTimeout(updateRecordTable,100);
+}
+function renderEmgTable(){
+  const unit=emgUnitText(emgSession.unit);
+  const keys=emgLabels(emgSession);
+  const header=document.createElement('tr');
+  const fields=keys.map(label=>unit==='原始值'?label:label+' ('+unit+')');
+  for(const key of ['组内时间 (ms)','样本序号',...fields]){
+    const cell=document.createElement('th');
+    cell.scope='col';cell.textContent=key;header.append(cell);
+  }
+  $('emgRecordHead').replaceChildren(header);
+  $('emgRecordBody').replaceChildren(...emgSession.samples.slice(-12).reverse().map(sample=>{
+    const tr=document.createElement('tr');
+    tr.insertCell().textContent=(sample[1]/1e6).toFixed(3);
+    tr.insertCell().textContent=sample[4];
+    for(const value of sample.slice(emgTimeColumns.length)){
+      const cell=tr.insertCell();
+      cell.textContent=emgNumber(value);
+      if(value!=null)cell.title=String(value);
+    }
+    return tr;
+  }));
+}
 function updateRecordTable(){
-  $('recordCount').textContent=emgSession?.samples.length?'IMU '+records.length+' 帧':records.length+' 条记录';
+  clearTimeout(tableTimer);tableTimer=0;
+  const n=emgSession?.samples.length||0,both=!!(n&&records.length);
+  const showEmg=!!n&&(!records.length||recordView==='emg');
+  $('recordCount').textContent=n?'IMU '+records.length+' 帧 · 肌电 '+n+' 帧':records.length+' 条记录';
+  $('tableSwitch').hidden=!both;
+  $('emgTableBtn').setAttribute('aria-pressed',String(showEmg));
+  $('imuTableBtn').setAttribute('aria-pressed',String(!showEmg));
+  $('imuTable').hidden=showEmg;
+  $('emgTable').hidden=!showEmg;
+  if(showEmg)return renderEmgTable();
+  if(!n){
+    $('emgRecordHead').replaceChildren();
+    $('emgRecordBody').replaceChildren();
+  }
   if(!records.length){
     $('recordHead').replaceChildren();
     $('recordBody').innerHTML='<tr><td>开始采集后，这里会显示最近的数据。</td></tr>';
@@ -1199,7 +1503,7 @@ function handleMeasurement(bytes,hostTime=hostMs()){if(bytes.length<7||bytes[0]!
  if(mask&512){values.navX=s16(bytes,p)*0.00478515625;values.navY=s16(bytes,p+2)*0.00478515625;values.navZ=s16(bytes,p+4)*0.00478515625;p+=6;}
  if(mask&1024){values.ad1=u16(bytes,p);p+=2;}
  if(mask&2048){values.gpio1=bytes[p];}
- const sample={hostTime,deviceTimestamp,values};latestValues={...latestValues,...values};packetCount++;$('packetText').textContent='已接收 '+packetCount+' 帧';updateCards(values);appendHistory(values,sample.hostTime);if('posX' in values){sceneHistory.push({x:values.posX,y:values.posY,z:values.posZ});if(sceneHistory.length>MAX_HISTORY)sceneHistory.shift();}if(recording)records.push(flattenRecord(sample));updateRecordTable();drawChart();draw3D();}
+ const sample={hostTime,deviceTimestamp,values};latestValues={...latestValues,...values};packetCount++;$('packetText').textContent='IMU 已接收 '+packetCount+' 帧';updateCards(values);appendHistory(values,sample.hostTime);if('posX' in values){sceneHistory.push({x:values.posX,y:values.posY,z:values.posZ});if(sceneHistory.length>MAX_HISTORY)sceneHistory.shift();}if(recording){records.push(flattenRecord(sample));queueRecordTable();}drawChart();draw3D();}
 function onNotification(event){const received=hostMs(),bytes=new Uint8Array(event.target.value.buffer.slice(0));log('RX '+hex(bytes));notifyPending(bytes);if(bytes[0]===0x10)currentConfig=bytes;handleMeasurement(bytes,received);}
 async function send(bytes){if(!tx)throw new Error('尚未连接 IM948');const data=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);await tx.writeValueWithoutResponse(data);log('TX '+hex(data));}
 async function connect(){if(!navigator.bluetooth)throw new Error('当前浏览器不支持 Web Bluetooth');device=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[SERVICE_UUID]});if(device.name&&!device.name.toLowerCase().includes('im948'))log('已选择设备 '+device.name+'，将检查其 IM948 服务');device.addEventListener('gattserverdisconnected',()=>{setConnected(false);setStatus('设备已断开，请重新连接');if(keepAliveTimer)clearInterval(keepAliveTimer);});const server=await device.gatt.connect();const service=await server.getPrimaryService(SERVICE_UUID);tx=await service.getCharacteristic(TX_UUID);rx=await service.getCharacteristic(RX_UUID);rx.addEventListener('characteristicvaluechanged',onNotification);await rx.startNotifications();await send([0x29]);await send([0x03]);setConnected(true,device.name);setStatus('已连接 '+(device.name||'IM948')+'，可以应用订阅配置');keepAliveTimer=setInterval(()=>send([0x29]).catch(error=>log('保持连接失败 '+error.message)),20000);log('BLE 连接成功');}
@@ -1220,7 +1524,6 @@ function hasSamples(){return !!(records.length||emgSession?.samples.length);}
 function setExportAvailability(enabled){
   $('csvBtn').disabled=!enabled||!records.length;
   $('jsonBtn').disabled=!enabled;
-  $('csvBtn').textContent=emgSession?.samples.length?'保存 IMU CSV':'保存 CSV';
   updateEmgSummary();
 }
 function saveCsv(){if(!records.length)return setStatus('当前没有可保存的采集数据');downloadFile(saveName()+'-'+exportStamp()+'.csv',buildCsv(),'text/csv;charset=utf-8');setStatus('CSV 文件已生成');}
@@ -1283,7 +1586,7 @@ $('clearRecordsBtn').addEventListener('click',()=>{
   updateRecordTable();
 });
 $('clearLogBtn').addEventListener('click',()=>$('log').textContent='');
-window.addEventListener('resize',()=>{drawChart();draw3D();});
+window.addEventListener('resize',()=>{drawChart();draw3D();drawEmgWave();});
 initEmg();renderSubscriptions();renderChartSelect();renderCards();setExportAvailability(false);drawChart();draw3D();
 </script>
 </body>
