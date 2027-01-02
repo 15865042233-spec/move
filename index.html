@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="referrer" content="no-referrer" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src ws://127.0.0.1:8000/ws/emg; base-uri 'none'; form-action 'none'" />
   <link rel="icon" href="data:," />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="description" content="IM948 惯导与串口肌电同步采集、实时波形与 CSV、JSON 导出" />
@@ -62,13 +62,20 @@
     .emg-strip { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; margin-top:8px; padding:6px 12px; border-radius:10px; background:#f0f9f8; color:#385d5b; font-size:13px; }
     .emg-strip strong, .emg-strip a, .emg-strip button, .emg-live a { color:#0f766e; font-weight:700; text-decoration:none; }
     .emg-strip button { padding:6px 0; border:0; background:none; }
+    #emgBackendBtn { padding:6px 10px; border:1px solid #9cd4cb; background:#fff; }
+    #emgBackendBtn[aria-expanded="true"] { color:#fff; background:#087e76; opacity:1; }
     @container (width < 510px) {
       .emg-strip { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; }
-      #emgSettingsBtn { grid-area:1 / 2; }
+      #emgBackendBtn { grid-area:1 / 2; }
+      #emgSettingsBtn { justify-self:start; }
       #emgQuickStatus { grid-column:1/-1; line-height:1.6; }
     }
     .emg-strip a:hover, .emg-strip button:hover, .emg-live a:hover { text-decoration:underline; }
     #emgQuickStatus { flex:1 1 230px; overflow-wrap:anywhere; }
+    .bridge-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; margin:8px 0 0; padding:10px 12px; border:1px solid #cce6e3; border-radius:10px; }
+    .bridge-tools button, .bridge-tools select { padding:7px 10px; max-width:100%; }
+    .bridge-tools p { flex-basis:100%; margin:0; color:var(--muted); line-height:1.55; }
+    #bridgeStatus { color:#0f766e; font-weight:600; }
     #emgNow { font-variant-numeric:tabular-nums; }
     .emg-preview-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 10px; margin:13px 0 8px; font-size:12px; color:var(--muted); }
     .emg-preview-head h3 { font-size:14px; color:var(--text); margin:0; }
@@ -317,7 +324,17 @@
       <span id="emgQuickStatus" role="status"></span>
       <strong id="emgNow" hidden></strong>
       <a id="emgWaveLink" href="#emgLive" hidden>查看波形 ↓</a>
+      <button type="button" id="emgBackendBtn" aria-expanded="false" aria-controls="bridgePanel">后端连接</button>
       <button type="button" id="emgSettingsBtn" aria-controls="emgPanel">串口设置</button>
+    </div>
+    <div class="bridge-tools" id="bridgePanel" hidden>
+      <label for="bridgePort">STM32 湿电极</label>
+      <select id="bridgePort" disabled><option value="">请选择 COM 口</option></select>
+      <button type="button" id="bridgeRefresh" disabled>刷新端口</button>
+      <button type="button" id="bridgeOpen" class="primary" disabled>连接所选串口</button>
+      <button type="button" id="bridgeCancel">取消</button>
+      <p id="bridgeStatus" role="status"></p>
+      <p>请先退出 SerialPlot。佩戴湿电极时，请用电池供电的笔记本，并在接 USB 前拔掉充电器、HDMI 等连接市电设备的线。</p>
     </div>
     <section id="emgPreview" aria-label="肌电波形预览" hidden>
       <div class="emg-preview-head">
@@ -1077,16 +1094,16 @@ function updateEmgLive(){
   const source=emgSource,hasData=!!source?.last;
   $('emgBadge').classList.toggle('online',hasData&&!source.stale);
   $('emgBadgeText').textContent=source?.stale?'肌电信号中断':hasData?'肌电已连接':
-    serialLink?.reader||source?'肌电等待数据':'肌电未连接';
+    serialLink?.opened||source?'肌电等待数据':'肌电未连接';
   $('emgPreview').hidden=$('emgTrace').hidden=$('emgWaveLink').hidden=$('emgNow').hidden=!hasData;
   if(!source){
     $('emgPreviewGrid').replaceChildren();
     $('emgFields').replaceChildren();$('emgNow').textContent='';
-    $('emgLiveInfo').textContent=serialLink?.reader?'等待串口数据':'等待肌电连接';
+    $('emgLiveInfo').textContent=serialLink?.opened?'等待串口数据':'等待肌电连接';
     return;
   }
   const rate=(source.serial?.estimated?'约 ':'')+source.rate+' Hz';
-  const config=source.channelCount+' 路 · '+rate;
+  const config=(source.serial?.transport==='backend'?'后端 '+source.serial.port+' · ':'')+source.channelCount+' 路 · '+rate;
   const unit=emgUnitText(source.unit),index=source.wave.index;
   const field=source.labels[index],warning=source.stale?'信号中断，显示最后读数 · ':'';
   const checkFormat=source.serial?.format==='auto'&&source.channelCount===4?
@@ -1134,7 +1151,7 @@ function scheduleEmgRefresh(){
   });
 }
 function updateStartButton(){
-  $('startBtn').disabled=recording||(!!serialLink&&!emgSource)||!($('connectionBadge').classList.contains('online')||emgSource);
+  $('startBtn').disabled=recording||(!!(serialLink||bridgeSocket)&&!emgSource)||!($('connectionBadge').classList.contains('online')||emgSource);
 }
 // External adapters default to Unix ms and µV. The COM adapter also supports
 // device ticks and untimed samples. Null indicates a missing measurement.
@@ -1293,8 +1310,8 @@ function buildAlignedCsv(){
   return '\ufeff'+[head.join(','),...lines].join('\r\n');
 }
 
-// Read-only Web Serial. A port read may split a line or carry several samples.
-let serialLink=null;
+// Web Serial and the read-only STM32 bridge share a single recording adapter.
+let serialLink=null,bridgeSocket=null;
 function serialHint(text){
   $('serialInfo').textContent=text;
   $('emgQuickStatus').textContent=text;
@@ -1302,15 +1319,18 @@ function serialHint(text){
 function showSerialConfig(){
   if(serialLink||emgSource)return;
   const rate=$('emgRate').value;
-  $('emgQuickStatus').textContent=!navigator.serial?'当前浏览器不支持串口，请用桌面 Chrome 或 Edge 打开。':
+  $('emgQuickStatus').textContent=!navigator.serial?'当前浏览器不支持串口直连，可用后端连接或桌面 Chrome、Edge。':
     '波特率 '+($('emgBaud').value||'未设置')+' · '+$('emgFormat').selectedOptions[0].textContent+' · '+(rate?rate+' Hz':'自动估算采样率')+' · 收到信号后自动预览波形';
 }
 function updateSerialControls(){
   const busy=!!serialLink||!!emgSource,cheez=$('emgFormat').value==='cheez';
-  for(const id of ['emgFormat','emgBaud','emgRate','openEmgPort'])$(id).disabled=busy;
-  $('closeEmgPort').disabled=!serialLink?.reader||serialLink.closing;
-  const opened=!!serialLink?.reader;
-  $('emgConnectBtn').disabled=recording||!navigator.serial||(busy&&!opened)||!!serialLink?.closing;
+  for(const id of ['emgFormat','emgBaud','emgRate'])$(id).disabled=busy;
+  const opened=!!serialLink?.opened;
+  $('closeEmgPort').disabled=!opened||serialLink.closing;
+  $('emgBackendBtn').disabled=recording||busy||!!bridgeSocket;
+  $('emgBackendBtn').setAttribute('aria-expanded',String(!$('bridgePanel').hidden));
+  $('openEmgPort').disabled=busy||!!bridgeSocket||!navigator.serial;
+  $('emgConnectBtn').disabled=recording||(!opened&&(busy||!!bridgeSocket||!navigator.serial))||!!serialLink?.closing;
   $('emgConnectBtn').classList.toggle('connected',opened);
   $('emgConnectText').textContent=opened?'断开肌电 COM':serialLink?'正在连接…':emgSource?'肌电已接入':'连接肌电 COM';
   showSerialConfig();
@@ -1322,13 +1342,15 @@ function updateSerialControls(){
   emgRows.forEach(ch=>{ch.signal.dataset.suffix=suffix;});
   updateStartButton();
 }
-function parseSerialLine(line,format,count){
+function parseSerialLine(line){
   const clean=line.trim();
   if(!clean||clean.length>1024)return null;
   const tokens=clean.includes(',')?clean.split(',').map(v=>v.trim()):clean.split(/\s+/);
   if(tokens.some(t=>!/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?$/.test(t)))return null;
-  const values=tokens.map(Number);
-  if(!values.every(Number.isFinite))return null;
+  return tokens.map(Number);
+}
+function parseSerialValues(values,format,count){
+  if(!Array.isArray(values)||!values.length||!values.every(Number.isFinite))return null;
   const ticks=format==='ms'||format==='us';
   const time=ticks?values.shift()/(format==='us'?1000:1):null;
   if(time!==null&&(time<0||!Number.isSafeInteger(Math.round(time*1e6))))return null;
@@ -1338,18 +1360,25 @@ function parseSerialLine(line,format,count){
   return {time,values};
 }
 function serialChunk(link,text,received){
-  const hadValidRows=link.valid>0;
   const lines=(link.tail+text).split(/\r\n|\r|\n/);
   link.tail=lines.pop();
   if(link.tail.length>1024){
     link.tail='';link.skip=true;link.invalid++;
     serialHint('未检测到文本换行，请核对波特率，并确认固件输出 ASCII 数值。');
   }
+  const rows=[];
   for(const line of lines){
     if(link.skip){link.skip=false;continue;}
     if(!line.trim())continue;
     link.preview=line.slice(0,100).replace(/[^\x20-\x7e\t]/g,'?');
-    const parsed=parseSerialLine(line,link.format,link.count);
+    rows.push(parseSerialLine(line));
+  }
+  if(rows.length)serialRows(link,rows,received);
+}
+function serialRows(link,rows,received){
+  const hadValidRows=link.valid>0;
+  for(const row of rows){
+    const parsed=parseSerialValues(row,link.format,link.count);
     if(!parsed){
       link.invalid++;
       if(link.adapter&&recording)emgSession.invalid_lines++;
@@ -1367,9 +1396,10 @@ function serialChunk(link,text,received){
       $('emgCount').value=String(count);
       const fields=link.format==='cheez'?['CH01_raw','CH01_filtered','CH01_envelope','CH01_detect']:null;
       link.adapter=window.moveEmg.attach({
-        name:'STM32 · COM',sampleRateHz:link.rate,channelCount:count,unit:$('emgUnit').value,fields,
+        name:link.backendPort?'STM32 · 后端 '+link.backendPort:'STM32 · COM',sampleRateHz:link.rate,channelCount:count,unit:$('emgUnit').value,fields,
         mode:parsed.time==null?'sample_index':'device_ms',
-        serial:{baud_rate:link.baud,format:link.format,estimated:link.estimated}
+        serial:{baud_rate:link.baud,format:link.format,estimated:link.estimated,
+          ...(link.backendPort?{transport:'backend',port:link.backendPort}:{})}
       });
     }
     link.adapter.push(parsed.time??0,parsed.values,received,link.seq++);
@@ -1379,38 +1409,55 @@ function serialChunk(link,text,received){
     link.lastUpdate=received;
     const state=link.adapter?'已识别 '+link.count+' 路':link.valid?
       (link.estimated?'正在估算采样率，约需 2 秒':'正在确认串口格式'):'未识别数值，请检查波特率、通道数和串口格式';
-    if(!link.adapter)$('emgQuickStatus').textContent=state+(link.valid?' · 串口原文 '+link.preview:'');
+    const preview=(link.backendPort?'后端读数 ':'串口原文 ')+link.preview;
+    if(!link.adapter)$('emgQuickStatus').textContent=state+(link.valid?' · '+preview:'');
     const warn=link.format==='auto'&&link.count===4?' · 若四列是原始、滤波、包络和佩戴，请断开后改选单路四列格式。':'';
-    $('serialInfo').textContent=state+' · 无效 '+link.invalid+' 行 · 串口原文 '+link.preview+warn;
+    $('serialInfo').textContent=state+' · 无效 '+link.invalid+' 行 · '+preview+warn;
   }
 }
-async function openEmgPort(){
-  if(!navigator.serial)return serialHint('当前浏览器不支持串口，请在桌面 Chrome 或 Edge 打开本页。');
+function createSerialLink(){
   if(recording||serialLink||emgSource)return;
   const baud=Number($('emgBaud').value),rate=Number($('emgRate').value);
   if(!baud||!$('emgBaud').checkValidity()||!$('emgRate').checkValidity()){
     serialHint('请检查波特率和采样率，采样率留空可自动估算。');return;
   }
   const format=$('emgFormat').value;
-  const link={format,rate,baud,count:format==='auto'?0:Number($('emgCount').value),
+  return {format,rate,baud,count:format==='auto'?0:Number($('emgCount').value),
     estimated:!rate,seq:0,tail:'',valid:0,invalid:0,lastUpdate:0,closing:false};
+}
+function serialOpened(link){
+  link.opened=true;
+  link.waiting=setTimeout(()=>{
+    if(serialLink!==link||link.adapter)return;
+    serialHint(link.tail||link.skip?'没有收到完整数据行，请核对波特率和文本换行格式。':
+      '串口已打开，尚未收到数据。请核对 COM 口及采集板是否在发送数据。');
+  },3500);
+  $('emgState').textContent='串口已打开 · 等待数据';
+  serialHint((link.backendPort?'后端 '+link.backendPort:'串口')+'已打开，等待 STM32 输出。'+(!link.rate?'收到数据后将用约 2 秒估算采样率。':''));
+  updateEmgLive();updateSerialControls();
+}
+function serialEnded(link,message){
+  if(link!==serialLink)return;
+  clearTimeout(link?.waiting);
+  serialLink=null;
+  link?.adapter?.disconnect();
+  if(!emgSource)$('emgState').textContent='未接入';
+  updateSerialControls();updateEmgLive();serialHint(message);
+}
+async function openEmgPort(){
+  if(!navigator.serial)return serialHint('当前浏览器不支持串口，请在桌面 Chrome 或 Edge 打开本页。');
+  if(bridgeSocket)return;
+  const link=createSerialLink();
+  if(!link)return;
   serialLink=link;updateSerialControls();
   serialHint('请选择肌电设备对应的 COM 口。');
   let message='肌电串口已断开。';
   try{
     const port=await navigator.serial.requestPort();
-    await port.open({baudRate:baud,dataBits:8,stopBits:1,parity:'none',flowControl:'none',bufferSize:65536});
+    await port.open({baudRate:link.baud,dataBits:8,stopBits:1,parity:'none',flowControl:'none',bufferSize:65536});
     link.port=port;
     link.reader=port.readable.getReader();
-    link.waiting=setTimeout(()=>{
-      if(serialLink!==link||link.adapter)return;
-      serialHint(link.tail||link.skip?'没有收到完整数据行，请核对波特率和文本换行格式。':
-        '串口已打开，尚未收到数据。请核对 COM 口及采集板是否在发送数据。');
-    },3500);
-    $('emgState').textContent='串口已打开 · 等待数据';
-    serialHint('串口已打开，等待 STM32 输出。'+(!rate?'收到数据后将用约 2 秒估算采样率。':''));
-    updateEmgLive();
-    updateSerialControls();
+    serialOpened(link);
     const decoder=new TextDecoder();
     while(!link.closing){
       const {done,value}=await link.reader.read();
@@ -1425,20 +1472,101 @@ async function openEmgPort(){
     clearTimeout(link.waiting);
     link.reader?.releaseLock();
     if(link.port)await link.port.close().catch(()=>{});
-    serialLink=null;
-    link.adapter?.disconnect();
-    if(!emgSource)$('emgState').textContent='未接入';
-    updateSerialControls();updateEmgLive();serialHint(message);
+    serialEnded(link,message);
   }
 }
 async function closeEmgPort(){
   const link=serialLink;
-  if(!link?.reader||link.closing||recording)return;
+  if(!link?.opened||link.closing||recording)return;
   link.closing=true;updateSerialControls();
+  if(link.backendPort)return endBridge('肌电后端已断开。');
   await link.reader.cancel().catch(()=>{});
 }
+function endBridge(message){
+  const socket=bridgeSocket;
+  if(!socket)return;
+  bridgeSocket=null;
+  clearTimeout(socket.deadline);
+  socket.close();
+  $('bridgePanel').hidden=true;
+  serialEnded(serialLink,message);
+}
+function bridgePending(socket,status){
+  $('bridgeStatus').textContent=status;
+  for(const id of ['bridgePort','bridgeOpen','bridgeRefresh'])$(id).disabled=true;
+  socket.deadline=setTimeout(()=>{
+    if(socket===bridgeSocket)endBridge('肌电后端无响应。请检查 MOVE 肌电后端和浏览器的本地网络权限，再重试。');
+  },15000);
+}
+function listBridgePorts(ports){
+  const field=$('bridgePort');
+  field.replaceChildren(new Option('请选择 COM 口',''),...ports.map(port=>new Option(port,port)));
+  field.disabled=!ports.length;
+  $('bridgeOpen').disabled=true;
+  $('bridgeRefresh').disabled=false;
+  $('bridgeStatus').textContent=ports.length?'请选择设备管理器中与肌电板对应的 COM 口，确认后再连接。':
+    '后端已连接，未发现可用的 STM32 肌电串口。请用 USB 数据线接好采集板，确认设备管理器显示端口后点击“刷新端口”。';
+}
+function connectBridge(){
+  if(recording||serialLink||emgSource||bridgeSocket)return;
+  const unavailable='未连上肌电后端。请在本机运行 start-move-emg.cmd，允许浏览器访问本地网络后重试。';
+  let socket;
+  try{socket=new WebSocket('ws://127.0.0.1:8000/ws/emg');}
+  catch{return serialHint(unavailable);}
+  bridgeSocket=socket;
+  $('bridgePanel').hidden=false;
+  bridgePending(socket,'正在连接本机肌电后端…');
+  updateSerialControls();
+  socket.onclose=()=>{
+    if(socket===bridgeSocket)endBridge(serialLink?.opened?'肌电后端连接已中断，请检查服务。':unavailable);
+  };
+  socket.onmessage=event=>{
+    if(socket!==bridgeSocket)return;
+    const arrival=hostMs();
+    try{
+      const data=JSON.parse(event.data),link=serialLink;
+      clearTimeout(socket.deadline);
+      if(data.type==='error')return endBridge(data.message);
+      if(data.type==='ports'&&!link)return listBridgePorts(data.ports);
+      if(!link||!Number.isFinite(data.monotonic_ms))throw new Error();
+      // Translate the backend monotonic clock to the browser's host clock.
+      // The minimum observed offset limits the effects of queued UI events.
+      link.clockOffset=Math.min(link.clockOffset??Infinity,arrival-data.monotonic_ms);
+      if(data.type==='opened'&&!link.opened){
+        $('bridgePanel').hidden=true;
+        serialOpened(link);
+      }else if(data.type==='samples'&&link.opened&&Array.isArray(data.rows)){
+        link.preview=data.rows.at(-1)?.join(',').slice(0,100)||'无效数据行';
+        serialRows(link,data.rows,data.monotonic_ms+link.clockOffset);
+      }else throw new Error();
+    }catch{
+      endBridge('肌电后端数据格式异常，请核对后端版本并重新连接。');
+    }
+  };
+}
 function initSerialControls(){
-  if(!navigator.serial)$('serialInfo').textContent='此浏览器不支持串口，请用桌面 Chrome 或 Edge 打开同一网址。';
+  $('emgBackendBtn').addEventListener('click',connectBridge);
+  $('bridgeCancel').addEventListener('click',()=>endBridge('已取消后端连接。'));
+  $('bridgeRefresh').addEventListener('click',()=>{
+    if(bridgeSocket?.readyState!==1||serialLink)return;
+    bridgePending(bridgeSocket,'正在刷新端口…');
+    bridgeSocket.send(JSON.stringify({type:'refresh'}));
+  });
+  $('bridgePort').addEventListener('change',()=>{
+    $('bridgeOpen').disabled=!$('bridgePort').value||!!serialLink;
+  });
+  $('bridgeOpen').addEventListener('click',()=>{
+    if(bridgeSocket?.readyState!==1||!$('bridgePort').value)return;
+    const link=createSerialLink();
+    if(!link)return;
+    serialLink=link;
+    link.backendPort=$('bridgePort').value;
+    bridgePending(bridgeSocket,'正在打开 '+link.backendPort+'…');
+    updateSerialControls();
+    bridgeSocket.send(JSON.stringify({type:'open',port:link.backendPort,baud:link.baud}));
+  });
+  window.addEventListener('pagehide',()=>endBridge('肌电后端已断开。'));
+  if(!navigator.serial)$('serialInfo').textContent='此浏览器不支持串口直连，可在上方选择“后端连接”。';
   $('emgFormat').addEventListener('change',()=>{
     updateSerialControls();showEmgChannels();
     $('serialInfo').textContent=$('emgFormat').value==='cheez'?
